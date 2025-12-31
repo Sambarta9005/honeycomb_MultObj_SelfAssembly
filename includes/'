@@ -1,0 +1,53 @@
+#include "optimization.h"
+
+void optimize (arma::vec A, int opt_step, arma::vec &grad, arma::mat &opt_measures) {
+	proc_out();
+	//std::cout<<"lmp output processed"<<std::endl;
+	arma::cube r_time;
+	arma::vec order, nc_time, order_nc;
+	arma::mat nc_mark;
+	std::vector <std::map<int,std::vector<int> > > neighbor_list;
+	arma::cube sqdistmap;
+	order_neighbor_list(opt_step,r_time,order,nc_time,order_nc,neighbor_list,sqdistmap);
+	arma::vec cluster_size;
+	cluster_size = largest_cluster_time(neighbor_list);
+	//std::cout<<"cluster size computed for opt "<<opt_step<<std::endl;
+	std::ofstream cs("cluster_size_time.txt");
+	for (auto i: cluster_size)
+		cs<<i<<std::endl;
+	arma::mat c, f_info_met;
+	arma::mat beta_du = arma::zeros<arma::mat>(r_time.n_slices,A.n_elem);
+	for (int i=0;i<r_time.n_slices;i++) {
+		for (int j=0;j<n_part-1;j++) {
+			for (int k=j+1;k<n_part;k++) {
+				if (sqdistmap(j,k,i) <= rcut*rcut) {
+					beta_du(i,0) += beta * ((-1./pow(sqrt(sqdistmap(j,k,i)),10)) - (-1./pow(rcut,10)));
+					beta_du(i,1) += beta * (exp(-A(2)*sqrt(sqdistmap(j,k,i))) - exp(-A(2)*rcut));
+					beta_du(i,2) += beta * ((-A(1)*sqrt(sqdistmap(j,k,i))*exp(-A(2)*sqrt(sqdistmap(j,k,i)))) - (-A(1)*rcut*exp(-A(2)*rcut)));
+					beta_du(i,3) += beta * ((-32.*(sqrt(sqdistmap(j,k,i))-A(3))*exp(-40.*pow(sqrt(sqdistmap(j,k,i))-A(3),2))) - (-32.*(rcut-A(3))*exp(-40.*pow(rcut-A(3),2))));
+				}
+			}
+		}
+	}
+	c = arma::cov(cluster_size,beta_du);
+	f_info_met = arma::cov(beta_du);
+	double avg_order = arma::mean(order);
+	double sd_order = arma::stddev(order);
+	double avg_nc = arma::mean(nc_time);
+	double avg_clus = arma::mean(cluster_size);
+	double avg_ord_nc = arma::mean(order_nc);
+	double sd_ord_nc = arma::stddev(order_nc);
+	std::cout<<"Opt step "<<opt_step<<": \tOrder = "<<avg_order<<"\t, sd = "<<sd_order<<"\tmax order = "<<order.max()<<"\tAvg largest clus = "<<avg_clus<<std::endl;
+	arma::mat finv = arma::inv(f_info_met);
+	grad = -finv*c.t();
+	opt_measures(opt_step-1,0) = avg_order;
+	opt_measures(opt_step-1,1) = sd_order;
+	opt_measures(opt_step-1,2) = avg_nc;
+	opt_measures(opt_step-1,3) = avg_clus;
+	opt_measures(opt_step-1,4) = avg_ord_nc;
+	opt_measures(opt_step-1,5) = sd_ord_nc;
+	std::ofstream ofs("opt_measures.txt");
+	for (int i=0;i<opt_measures.n_cols;i++)
+		ofs<<opt_measures(opt_step-1,i)<<"\t";
+	ofs.close();
+}
